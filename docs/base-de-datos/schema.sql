@@ -3,6 +3,9 @@
 --  Se ejecuta automáticamente al iniciar la API (app/database.py)
 --  o manualmente con:  python scripts/init_db.py
 --  o con la consola de SQLite:  sqlite3 storage/edupredict.db < db/schema.sql
+--
+--  Todo vive en la base de datos: los registros cargados desde CSV, las
+--  predicciones y el propio modelo entrenado (BLOB). No se guardan archivos.
 -- =============================================================
 
 PRAGMA foreign_keys = ON;
@@ -18,27 +21,26 @@ CREATE TABLE IF NOT EXISTS usuarios (
     creado_en       TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Archivos de entrenamiento (el dataset inicial y los que se suben por la API)
-CREATE TABLE IF NOT EXISTS datasets (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    nombre_archivo  TEXT    NOT NULL,
-    ruta            TEXT    NOT NULL,
-    sha256          TEXT    NOT NULL UNIQUE,
-    filas           INTEGER NOT NULL,
-    filas_validas   INTEGER NOT NULL,
-    origen          TEXT    NOT NULL CHECK (origen IN ('inicial', 'subido')),
-    subido_por      INTEGER REFERENCES usuarios(id),
-    creado_en       TEXT    NOT NULL DEFAULT (datetime('now'))
+-- Cada archivo CSV cargado desde la interfaz y el resultado de su validación fila por fila
+CREATE TABLE IF NOT EXISTS cargas (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    nombre_archivo      TEXT    NOT NULL,
+    filas_enviadas      INTEGER NOT NULL,
+    filas_cargadas      INTEGER NOT NULL,
+    filas_duplicadas    INTEGER NOT NULL,
+    filas_invalidas     INTEGER NOT NULL,
+    detalle_invalidas   TEXT    NOT NULL DEFAULT '[]',   -- JSON: primeras filas inválidas y su motivo
+    cargado_por         INTEGER NOT NULL REFERENCES usuarios(id),
+    creado_en           TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Versiones del modelo y sus métricas en el conjunto de test
+-- Versiones del modelo: el modelo entrenado se guarda dentro de la base (BLOB) junto a sus métricas
 CREATE TABLE IF NOT EXISTS modelos (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     version             TEXT    NOT NULL UNIQUE,
     algoritmo           TEXT    NOT NULL,
     hiperparametros     TEXT    NOT NULL,              -- JSON
-    ruta_archivo        TEXT    NOT NULL,
-    dataset_id          INTEGER NOT NULL REFERENCES datasets(id),
+    artefacto           BLOB    NOT NULL,              -- pipeline entrenado (joblib)
     filas_entrenamiento INTEGER NOT NULL,
     filas_test          INTEGER NOT NULL,
     mae                 REAL    NOT NULL,
@@ -53,23 +55,28 @@ CREATE TABLE IF NOT EXISTS modelos (
     creado_en           TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- Solicitudes de reentrenamiento y su resultado
+-- Solicitudes de entrenamiento / reentrenamiento y su resultado
 CREATE TABLE IF NOT EXISTS entrenamientos (
-    id                      INTEGER PRIMARY KEY AUTOINCREMENT,
-    solicitado_por          INTEGER REFERENCES usuarios(id),
-    dataset_id              INTEGER NOT NULL REFERENCES datasets(id),
-    incluir_notas_reales    INTEGER NOT NULL DEFAULT 0 CHECK (incluir_notas_reales IN (0, 1)),
-    estado                  TEXT    NOT NULL CHECK (estado IN ('pendiente', 'en_progreso', 'completado', 'fallido')),
-    modelo_id               INTEGER REFERENCES modelos(id),
-    mensaje                 TEXT,
-    iniciado_en             TEXT    NOT NULL DEFAULT (datetime('now')),
-    finalizado_en           TEXT
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    solicitado_por      INTEGER NOT NULL REFERENCES usuarios(id),
+    estado              TEXT    NOT NULL CHECK (estado IN ('pendiente', 'en_progreso', 'completado', 'fallido')),
+    filas_cargadas      INTEGER NOT NULL DEFAULT 0,    -- filas reales que vinieron de los CSV
+    filas_validadas     INTEGER NOT NULL DEFAULT 0,    -- predicciones con resultado real validado por un humano
+    modelo_id           INTEGER REFERENCES modelos(id),
+    mensaje             TEXT,
+    iniciado_en         TEXT    NOT NULL DEFAULT (datetime('now')),
+    finalizado_en       TEXT
 );
 
--- Historial de predicciones: datos enviados, resultado y, si se conoce, la nota real
+-- Tabla central: cada fila es un estudiante.
+--   origen = 'carga'      -> fila real cargada desde un CSV: resultado_real lleno, resultado_ia vacío
+--   origen = 'prediccion' -> fila enviada al modelo: resultado_ia lleno; resultado_real lo llena un humano
+-- Para entrenar solo se usan filas con resultado_real (cargadas + predicciones validadas).
 CREATE TABLE IF NOT EXISTS predicciones (
     id                          INTEGER PRIMARY KEY AUTOINCREMENT,
-    modelo_id                   INTEGER NOT NULL REFERENCES modelos(id),
+    origen                      TEXT    NOT NULL CHECK (origen IN ('carga', 'prediccion')),
+    carga_id                    INTEGER REFERENCES cargas(id),
+    modelo_id                   INTEGER REFERENCES modelos(id),
     usuario_id                  INTEGER NOT NULL REFERENCES usuarios(id),
     codigo_estudiante           TEXT,
     hours_studied               INTEGER NOT NULL,
@@ -90,13 +97,20 @@ CREATE TABLE IF NOT EXISTS predicciones (
     learning_disabilities       TEXT    NOT NULL,
     parental_education_level    TEXT    NOT NULL,
     distance_from_home          TEXT    NOT NULL,
-    nota_estimada               REAL    NOT NULL,
-    riesgo                      INTEGER NOT NULL CHECK (riesgo IN (0, 1)),
-    nota_real                   REAL CHECK (nota_real IS NULL OR (nota_real >= 0 AND nota_real <= 100)),
-    creado_en                   TEXT    NOT NULL DEFAULT (datetime('now'))
+    resultado_ia                REAL CHECK (resultado_ia IS NULL OR (resultado_ia >= 0 AND resultado_ia <= 100)),
+    riesgo                      INTEGER CHECK (riesgo IS NULL OR riesgo IN (0, 1)),
+    resultado_real              REAL CHECK (resultado_real IS NULL OR (resultado_real >= 0 AND resultado_real <= 100)),
+    validado_por                INTEGER REFERENCES usuarios(id),
+    validado_en                 TEXT,
+    huella                      TEXT,       -- SHA-256 de las 18 variables + resultado real: detecta duplicados
+    particion                   TEXT CHECK (particion IS NULL OR particion IN ('train', 'test')),
+    creado_en                   TEXT    NOT NULL DEFAULT (datetime('now')),
+    CHECK ((origen = 'carga' AND resultado_real IS NOT NULL AND resultado_ia IS NULL)
+        OR (origen = 'prediccion' AND resultado_ia IS NOT NULL))
 );
 
-CREATE INDEX IF NOT EXISTS idx_predicciones_fecha  ON predicciones (creado_en);
-CREATE INDEX IF NOT EXISTS idx_predicciones_riesgo ON predicciones (riesgo);
-CREATE INDEX IF NOT EXISTS idx_predicciones_modelo ON predicciones (modelo_id);
-CREATE INDEX IF NOT EXISTS idx_modelos_estado      ON modelos (estado);
+CREATE INDEX IF NOT EXISTS idx_predicciones_huella  ON predicciones (huella);
+CREATE INDEX IF NOT EXISTS idx_predicciones_origen  ON predicciones (origen);
+CREATE INDEX IF NOT EXISTS idx_predicciones_fecha   ON predicciones (creado_en);
+CREATE INDEX IF NOT EXISTS idx_predicciones_real    ON predicciones (resultado_real);
+CREATE INDEX IF NOT EXISTS idx_modelos_estado       ON modelos (estado);
