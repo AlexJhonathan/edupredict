@@ -7,6 +7,7 @@ import Login from "./pages/Login";
 import Modelo from "./pages/Modelo";
 import Panel from "./pages/Panel";
 import Prediccion from "./pages/Prediccion";
+import Validacion from "./pages/Validacion";
 
 function Protegida({ children }) {
   const { usuario } = useAuth();
@@ -21,6 +22,7 @@ export default function App() {
       <Route element={<Protegida><Layout /></Protegida>}>
         <Route index element={<Panel />} />
         <Route path="prediccion" element={<Prediccion />} />
+        <Route path="validacion" element={<Validacion />} />
         <Route path="historial" element={<Historial />} />
         <Route path="modelo" element={<Modelo />} />
         <Route path="datos" element={<Datos />} />
