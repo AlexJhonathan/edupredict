@@ -11,21 +11,28 @@ info:
     tenga una nota estimada menor a 65 para ofrecerle tutoría.
 
 
+    **Flujo:** la base de datos empieza vacía → se carga un CSV (cada fila se valida
+    y solo se
+
+    guardan las nuevas) → se entrena el modelo → se predice → un humano valida el
+    resultado real
+
+    de las predicciones → se reentrena con las filas cargadas más las validadas.
+
+
     **Cómo probarla aquí:** pulsa *Authorize*, ingresa `admin` / `admin123` (o `docente`
-    / `docente123`)
-
-    y luego usa cualquier endpoint.
+    / `docente123`).
 
 
-    * **Docente**: predecir, ver historial, métricas y monitoreo.
+    * **Docente**: predecir, validar resultados reales, ver historial, métricas y
+    monitoreo.
 
-    * **Administrador**: además sube archivos de entrenamiento, reentrena y activa
-    versiones.
+    * **Administrador**: además carga archivos CSV, entrena/reentrena y activa versiones.
 
     '
   contact:
     name: Alex Jhonathan Choque Olguera
-  version: 1.0.0
+  version: 2.0.0
 paths:
   /api/auth/login:
     post:
@@ -67,11 +74,87 @@ paths:
                 $ref: '#/components/schemas/Usuario'
       security:
       - OAuth2PasswordBearer: []
+  /api/cargas:
+    get:
+      tags:
+      - Carga de datos
+      summary: Historial de archivos cargados y su resultado
+      operationId: listar_api_cargas_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/Carga'
+                type: array
+                title: Response Listar Api Cargas Get
+      security:
+      - OAuth2PasswordBearer: []
+    post:
+      tags:
+      - Carga de datos
+      summary: 'Enviar un archivo CSV: se valida fila por fila y solo se guardan las
+        filas nuevas'
+      operationId: cargar_api_cargas_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_cargar_api_cargas_post'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Carga'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/cargas/resumen:
+    get:
+      tags:
+      - Carga de datos
+      summary: Cuántas filas hay en la base y cuántas sirven para entrenar
+      operationId: resumen_api_cargas_resumen_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumenDatos'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/cargas/plantilla:
+    get:
+      tags:
+      - Carga de datos
+      summary: Plantilla CSV con las columnas requeridas
+      operationId: plantilla_api_cargas_plantilla_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/plain:
+              schema:
+                type: string
+      security:
+      - OAuth2PasswordBearer: []
   /api/predicciones:
     post:
       tags:
       - Predicciones
-      summary: Enviar los datos de un estudiante y obtener la nota estimada
+      summary: Enviar los datos de un estudiante y obtener la nota estimada por la
+        IA
       operationId: crear_prediccion_api_predicciones_post
       security:
       - OAuth2PasswordBearer: []
@@ -97,7 +180,8 @@ paths:
     get:
       tags:
       - Predicciones
-      summary: 'Historial de predicciones: datos enviados y resultado'
+      summary: 'Historial: filas cargadas y predicciones, con el resultado de la IA
+        y el real'
       operationId: historial_api_predicciones_get
       security:
       - OAuth2PasswordBearer: []
@@ -119,6 +203,29 @@ paths:
           minimum: 1
           default: 20
           title: Tamano
+      - name: origen
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - carga
+            - prediccion
+            type: string
+          - type: 'null'
+          description: carga o prediccion
+          title: Origen
+        description: carga o prediccion
+      - name: validado
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          description: Solo predicciones con (true) o sin (false) resultado real
+          title: Validado
+        description: Solo predicciones con (true) o sin (false) resultado real
       - name: riesgo
         in: query
         required: false
@@ -165,7 +272,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PaginaHistorial'
+                $ref: '#/components/schemas/PaginaRegistros'
         '422':
           description: Validation Error
           content:
@@ -176,7 +283,7 @@ paths:
     get:
       tags:
       - Predicciones
-      summary: Detalle de una predicción
+      summary: Detalle de una fila
       operationId: detalle_api_predicciones__prediccion_id__get
       security:
       - OAuth2PasswordBearer: []
@@ -193,19 +300,20 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PrediccionHistorial'
+                $ref: '#/components/schemas/Registro'
         '422':
           description: Validation Error
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/predicciones/{prediccion_id}/nota-real:
+  /api/predicciones/{prediccion_id}/resultado-real:
     put:
       tags:
       - Predicciones
-      summary: Registrar la nota real del examen (sirve para monitorear y reentrenar)
-      operationId: registrar_nota_real_api_predicciones__prediccion_id__nota_real_put
+      summary: 'Validar una predicción: un humano ingresa el resultado real (se usará
+        para reentrenar)'
+      operationId: registrar_resultado_real_api_predicciones__prediccion_id__resultado_real_put
       security:
       - OAuth2PasswordBearer: []
       parameters:
@@ -220,14 +328,14 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/NotaReal'
+              $ref: '#/components/schemas/ResultadoReal'
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PrediccionHistorial'
+                $ref: '#/components/schemas/Registro'
         '422':
           description: Validation Error
           content:
@@ -253,7 +361,7 @@ paths:
     get:
       tags:
       - Modelo
-      summary: Todas las versiones del modelo
+      summary: Todas las versiones del modelo con sus métricas (para ver cómo varían)
       operationId: versiones_api_modelo_versiones_get
       responses:
         '200':
@@ -327,14 +435,9 @@ paths:
     post:
       tags:
       - Modelo
-      summary: Solicitar el reentrenamiento del modelo con información actualizada
+      summary: Entrenar el primer modelo o reentrenarlo con los datos reales de la
+        base
       operationId: reentrenar_api_modelo_reentrenar_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ReentrenarSolicitud'
-        required: true
       responses:
         '202':
           description: Successful Response
@@ -342,12 +445,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Entrenamiento'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
       security:
       - OAuth2PasswordBearer: []
   /api/modelo/entrenamientos:
@@ -372,7 +469,7 @@ paths:
     get:
       tags:
       - Modelo
-      summary: Estado de un reentrenamiento
+      summary: Estado de un entrenamiento
       operationId: entrenamiento_api_modelo_entrenamientos__entrenamiento_id__get
       security:
       - OAuth2PasswordBearer: []
@@ -396,64 +493,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/datasets:
-    get:
-      tags:
-      - Datos de entrenamiento
-      summary: Archivos de entrenamiento registrados
-      operationId: listar_api_datasets_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: '#/components/schemas/Dataset'
-                type: array
-                title: Response Listar Api Datasets Get
-      security:
-      - OAuth2PasswordBearer: []
-    post:
-      tags:
-      - Datos de entrenamiento
-      summary: Enviar un archivo CSV de entrenamiento
-      operationId: subir_api_datasets_post
-      requestBody:
-        content:
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/Body_subir_api_datasets_post'
-        required: true
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/DatasetSubido'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - OAuth2PasswordBearer: []
-  /api/datasets/plantilla:
-    get:
-      tags:
-      - Datos de entrenamiento
-      summary: Descargar una plantilla CSV con las columnas requeridas
-      operationId: plantilla_api_datasets_plantilla_get
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-      security:
-      - OAuth2PasswordBearer: []
   /api/salud:
     get:
       tags:
@@ -468,6 +507,18 @@ paths:
               schema: {}
 components:
   schemas:
+    Body_cargar_api_cargas_post:
+      properties:
+        archivo:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: Archivo
+          description: CSV con las 18 variables y Exam_Score
+      type: object
+      required:
+      - archivo
+      title: Body_cargar_api_cargas_post
     Body_login_api_auth_login_post:
       properties:
         grant_type:
@@ -503,18 +554,7 @@ components:
       - username
       - password
       title: Body_login_api_auth_login_post
-    Body_subir_api_datasets_post:
-      properties:
-        archivo:
-          type: string
-          contentMediaType: application/octet-stream
-          title: Archivo
-          description: CSV con las 18 variables y Exam_Score
-      type: object
-      required:
-      - archivo
-      title: Body_subir_api_datasets_post
-    Dataset:
+    Carga:
       properties:
         id:
           type: integer
@@ -522,45 +562,48 @@ components:
         nombre_archivo:
           type: string
           title: Nombre Archivo
-        filas:
+        filas_enviadas:
           type: integer
-          title: Filas
-        filas_validas:
+          title: Filas Enviadas
+        filas_cargadas:
           type: integer
-          title: Filas Validas
-        origen:
-          type: string
-          title: Origen
-        subido_por:
+          title: Filas Cargadas
+        filas_duplicadas:
+          type: integer
+          title: Filas Duplicadas
+        filas_invalidas:
+          type: integer
+          title: Filas Invalidas
+        detalle_invalidas:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Detalle Invalidas
+        cargado_por:
           anyOf:
           - type: string
           - type: 'null'
-          title: Subido Por
+          title: Cargado Por
         creado_en:
           type: string
           title: Creado En
+        mensaje:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Mensaje
       type: object
       required:
       - id
       - nombre_archivo
-      - filas
-      - filas_validas
-      - origen
+      - filas_enviadas
+      - filas_cargadas
+      - filas_duplicadas
+      - filas_invalidas
+      - detalle_invalidas
       - creado_en
-      title: Dataset
-    DatasetSubido:
-      properties:
-        dataset:
-          $ref: '#/components/schemas/Dataset'
-        validacion:
-          additionalProperties: true
-          type: object
-          title: Validacion
-      type: object
-      required:
-      - dataset
-      - validacion
-      title: DatasetSubido
+      title: Carga
     Entrenamiento:
       properties:
         id:
@@ -569,12 +612,12 @@ components:
         estado:
           type: string
           title: Estado
-        dataset_id:
+        filas_cargadas:
           type: integer
-          title: Dataset Id
-        incluir_notas_reales:
-          type: boolean
-          title: Incluir Notas Reales
+          title: Filas Cargadas
+        filas_validadas:
+          type: integer
+          title: Filas Validadas
         modelo_id:
           anyOf:
           - type: integer
@@ -607,8 +650,8 @@ components:
       required:
       - id
       - estado
-      - dataset_id
-      - incluir_notas_reales
+      - filas_cargadas
+      - filas_validadas
       - modelo_id
       - modelo_version
       - mensaje
@@ -859,9 +902,6 @@ components:
         cumple_requisitos:
           type: boolean
           title: Cumple Requisitos
-        dataset_id:
-          type: integer
-          title: Dataset Id
         filas_entrenamiento:
           type: integer
           title: Filas Entrenamiento
@@ -897,7 +937,6 @@ components:
       - hiperparametros
       - estado
       - cumple_requisitos
-      - dataset_id
       - filas_entrenamiento
       - filas_test
       - mae
@@ -908,19 +947,7 @@ components:
       - mae_base
       - creado_en
       title: ModeloInfo
-    NotaReal:
-      properties:
-        nota_real:
-          type: number
-          maximum: 100.0
-          minimum: 0.0
-          title: Nota Real
-          description: Nota que el estudiante obtuvo en el examen
-      type: object
-      required:
-      - nota_real
-      title: NotaReal
-    PaginaHistorial:
+    PaginaRegistros:
       properties:
         total:
           type: integer
@@ -933,7 +960,7 @@ components:
           title: Tamano
         items:
           items:
-            $ref: '#/components/schemas/PrediccionHistorial'
+            $ref: '#/components/schemas/Registro'
           type: array
           title: Items
       type: object
@@ -942,62 +969,16 @@ components:
       - pagina
       - tamano
       - items
-      title: PaginaHistorial
-    PrediccionHistorial:
-      properties:
-        id:
-          type: integer
-          title: Id
-        creado_en:
-          type: string
-          title: Creado En
-        codigo_estudiante:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Codigo Estudiante
-        entrada:
-          additionalProperties: true
-          type: object
-          title: Entrada
-        nota_estimada:
-          type: number
-          title: Nota Estimada
-        riesgo:
-          type: boolean
-          title: Riesgo
-        nota_real:
-          anyOf:
-          - type: number
-          - type: 'null'
-          title: Nota Real
-        modelo_version:
-          type: string
-          title: Modelo Version
-        usuario:
-          type: string
-          title: Usuario
-      type: object
-      required:
-      - id
-      - creado_en
-      - codigo_estudiante
-      - entrada
-      - nota_estimada
-      - riesgo
-      - nota_real
-      - modelo_version
-      - usuario
-      title: PrediccionHistorial
+      title: PaginaRegistros
     PrediccionRespuesta:
       properties:
         id:
           type: integer
           title: Id
-        nota_estimada:
+        resultado_ia:
           type: number
-          title: Nota Estimada
-          description: Nota estimada del examen (0-100)
+          title: Resultado Ia
+          description: Nota estimada por la IA (0-100)
         riesgo:
           type: boolean
           title: Riesgo
@@ -1029,7 +1010,7 @@ components:
       type: object
       required:
       - id
-      - nota_estimada
+      - resultado_ia
       - riesgo
       - umbral_riesgo
       - modelo_version
@@ -1038,21 +1019,85 @@ components:
       - advertencias
       - creado_en
       title: PrediccionRespuesta
-    ReentrenarSolicitud:
+    Registro:
       properties:
-        dataset_id:
+        id:
+          type: integer
+          title: Id
+        origen:
+          type: string
+          enum:
+          - carga
+          - prediccion
+          title: Origen
+        carga_id:
           anyOf:
           - type: integer
           - type: 'null'
-          title: Dataset Id
-          description: Dataset a usar. Si se omite, se usa el último subido
-        incluir_notas_reales:
-          type: boolean
-          title: Incluir Notas Reales
-          description: Agregar las predicciones que ya tienen nota real
-          default: true
+          title: Carga Id
+        creado_en:
+          type: string
+          title: Creado En
+        codigo_estudiante:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Codigo Estudiante
+        entrada:
+          additionalProperties: true
+          type: object
+          title: Entrada
+        resultado_ia:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Resultado Ia
+          description: Lo que predijo la IA (vacío en filas cargadas)
+        riesgo:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Riesgo
+        resultado_real:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Resultado Real
+          description: 'Nota real: del CSV o ingresada por un humano'
+        validado_por:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Validado Por
+        validado_en:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Validado En
+        modelo_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Modelo Version
+        usuario:
+          type: string
+          title: Usuario
       type: object
-      title: ReentrenarSolicitud
+      required:
+      - id
+      - origen
+      - carga_id
+      - creado_en
+      - codigo_estudiante
+      - entrada
+      - riesgo
+      - validado_por
+      - validado_en
+      - modelo_version
+      - usuario
+      title: Registro
+      description: 'Una fila de la tabla predicciones: cargada desde un CSV o generada
+        por la IA.'
     Requisito:
       properties:
         metrica:
@@ -1074,6 +1119,51 @@ components:
       - umbral
       - cumple
       title: Requisito
+    ResultadoReal:
+      properties:
+        resultado_real:
+          type: number
+          maximum: 100.0
+          minimum: 0.0
+          title: Resultado Real
+          description: Nota que el estudiante obtuvo en el examen
+      type: object
+      required:
+      - resultado_real
+      title: ResultadoReal
+    ResumenDatos:
+      properties:
+        total_filas:
+          type: integer
+          title: Total Filas
+        filas_cargadas:
+          type: integer
+          title: Filas Cargadas
+        predicciones:
+          type: integer
+          title: Predicciones
+        predicciones_validadas:
+          type: integer
+          title: Predicciones Validadas
+        predicciones_pendientes:
+          type: integer
+          title: Predicciones Pendientes
+        filas_para_entrenar:
+          type: integer
+          title: Filas Para Entrenar
+        cargas:
+          type: integer
+          title: Cargas
+      type: object
+      required:
+      - total_filas
+      - filas_cargadas
+      - predicciones
+      - predicciones_validadas
+      - predicciones_pendientes
+      - filas_para_entrenar
+      - cargas
+      title: ResumenDatos
     Token:
       properties:
         access_token:
@@ -1147,12 +1237,12 @@ components:
 tags:
 - name: Autenticación
   description: Inicio de sesión con JWT.
+- name: Carga de datos
+  description: Cargar CSV a la base de datos, validando fila por fila.
 - name: Predicciones
-  description: Enviar datos al modelo y consultar el historial.
+  description: Predecir, consultar el historial y validar el resultado real.
 - name: Modelo
-  description: Métricas, versiones, monitoreo y reentrenamiento.
-- name: Datos de entrenamiento
-  description: Subir y listar archivos CSV de entrenamiento.
+  description: Entrenamiento, reentrenamiento, métricas, versiones y monitoreo.
 - name: Sistema
   description: Estado del servicio.
 servers:

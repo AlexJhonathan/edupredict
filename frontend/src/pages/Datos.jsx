@@ -1,14 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { Aviso, Badge, Boton, Card, Cargando, Encabezado, Vacio } from "../components/ui";
+import { Aviso, Badge, Boton, Card, Cargando, Encabezado, Stat, Vacio } from "../components/ui";
 import Icon from "../components/Icon";
-import { fecha, n } from "../lib/format";
+import { fecha, n, n3 } from "../lib/format";
 
 const TONO = { pendiente: "neutro", en_progreso: "alerta", completado: "ok", fallido: "riesgo" };
 const TEXTO = { pendiente: "Pendiente", en_progreso: "En progreso", completado: "Completado", fallido: "Fallido" };
+const ESTADO_MODELO = { activo: "ok", archivado: "neutro", rechazado: "riesgo" };
 
-function Subida({ onSubido }) {
+// Resultado de una carga: cuántas filas entraron, cuántas eran duplicadas y cuántas inválidas
+function ResultadoCarga({ r }) {
+  return (
+    <div>
+      <p className="mensaje-carga">{r.mensaje}</p>
+      <div className="conteo-carga">
+        <div><span className="muted">Enviadas</span><b>{n(r.filas_enviadas)}</b></div>
+        <div className="ok"><span className="muted">Cargadas</span><b>{n(r.filas_cargadas)}</b></div>
+        <div className="alerta"><span className="muted">Duplicadas</span><b>{n(r.filas_duplicadas)}</b></div>
+        <div className="riesgo"><span className="muted">Inválidas</span><b>{n(r.filas_invalidas)}</b></div>
+      </div>
+      {r.detalle_invalidas.length > 0 && (
+        <details>
+          <summary>Ver motivo de las filas inválidas{r.filas_invalidas > r.detalle_invalidas.length
+            ? ` (primeras ${r.detalle_invalidas.length})` : ""}</summary>
+          <ul className="lista-invalidas">
+            {r.detalle_invalidas.map((d) => <li key={d.fila}>Fila {d.fila}: {d.motivo}</li>)}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Subida({ primeraCarga, onSubido }) {
   const [archivo, setArchivo] = useState(null);
   const [arrastrando, setArrastrando] = useState(false);
   const [resultado, setResultado] = useState(null);
@@ -19,24 +45,30 @@ function Subida({ onSubido }) {
   async function subir() {
     setCargando(true); setError(null); setResultado(null);
     try {
-      const r = await api.subirDataset(archivo);
-      setResultado(r); setArchivo(null); onSubido();
+      setResultado(await api.cargarCsv(archivo));
+      setArchivo(null);
+      input.current.value = "";
+      onSubido();
     } catch (e) {
-      setError(e.detalle?.validacion ? { mensaje: e.detalle.mensaje, validacion: e.detalle.validacion } : { mensaje: e.message });
+      setError(e.message);
     } finally { setCargando(false); }
   }
 
   async function plantilla() {
     const blob = await api.plantilla();
     const url = URL.createObjectURL(blob);
-    const a = Object.assign(document.createElement("a"), { href: url, download: "plantilla_entrenamiento.csv" });
+    const a = Object.assign(document.createElement("a"), { href: url, download: "plantilla_carga.csv" });
     a.click();
     URL.revokeObjectURL(url);
   }
 
   return (
-    <Card titulo="Enviar archivo de entrenamiento" accion={
+    <Card titulo={primeraCarga ? "1. Cargar los datos iniciales" : "Cargar más datos"} accion={
       <button className="enlace" onClick={plantilla}><Icon nombre="bajar" size={14} /> Descargar plantilla</button>}>
+      <p className="muted">
+        Cada fila del CSV se valida y se guarda en la base de datos (el archivo no se guarda). Las filas
+        incompletas o con valores fuera de rango se descartan, y las que ya existen en la base se cuentan como duplicadas.
+      </p>
       <div className={`zona-subida ${arrastrando ? "arrastrando" : ""}`}
         onClick={() => input.current.click()}
         onDragOver={(e) => { e.preventDefault(); setArrastrando(true); }}
@@ -44,37 +76,17 @@ function Subida({ onSubido }) {
         onDrop={(e) => { e.preventDefault(); setArrastrando(false); setArchivo(e.dataTransfer.files[0]); }}>
         <Icon nombre="subir" size={28} />
         <p>{archivo ? <strong>{archivo.name}</strong> : "Arrastra un CSV aquí o haz clic para elegirlo"}</p>
-        <small className="muted">18 variables + Exam_Score · máximo 10 MB · al menos 200 filas válidas</small>
+        <small className="muted">18 variables + Exam_Score · máximo 10 MB</small>
         <input ref={input} type="file" accept=".csv" hidden onChange={(e) => setArchivo(e.target.files[0])} />
       </div>
-      <Boton icono="subir" disabled={!archivo} cargando={cargando} onClick={subir}>Validar y subir</Boton>
-
-      {error && (
-        <Aviso tono="error" titulo={error.mensaje}>
-          {error.validacion && (
-            <ul>
-              {error.validacion.columnas_faltantes.length > 0 &&
-                <li>Faltan columnas: {error.validacion.columnas_faltantes.join(", ")}</li>}
-              {error.validacion.advertencias.map((a) => <li key={a}>{a}</li>)}
-            </ul>
-          )}
-        </Aviso>
-      )}
-      {resultado && (
-        <Aviso tono="ok" titulo={`Dataset #${resultado.dataset.id} registrado`}>
-          {n(resultado.validacion.filas_validas)} de {n(resultado.validacion.filas)} filas son válidas.
-          {resultado.validacion.advertencias.length > 0 && (
-            <ul>{resultado.validacion.advertencias.map((a) => <li key={a}>{a}</li>)}</ul>
-          )}
-        </Aviso>
-      )}
+      <Boton icono="subir" disabled={!archivo} cargando={cargando} onClick={subir}>Validar y cargar</Boton>
+      {error && <Aviso tono="error">{error}</Aviso>}
+      {resultado && <ResultadoCarga r={resultado} />}
     </Card>
   );
 }
 
-function Reentrenamiento({ datasets, onTerminado }) {
-  const [datasetId, setDatasetId] = useState("");
-  const [incluirReales, setIncluirReales] = useState(true);
+function Entrenar({ resumen, hayModelo, onTerminado }) {
   const [trabajo, setTrabajo] = useState(null);
   const [error, setError] = useState(null);
 
@@ -84,38 +96,36 @@ function Reentrenamiento({ datasets, onTerminado }) {
       const actualizado = await api.entrenamiento(trabajo.id);
       setTrabajo(actualizado);
       if (["completado", "fallido"].includes(actualizado.estado)) onTerminado();
-    }, 1500);
+    }, 1200);
     return () => clearTimeout(t);
   }, [trabajo, onTerminado]);
 
   async function iniciar() {
     setError(null);
     try {
-      setTrabajo(await api.reentrenar({ dataset_id: datasetId ? Number(datasetId) : null, incluir_notas_reales: incluirReales }));
+      setTrabajo(await api.entrenar());
       onTerminado();
     } catch (e) { setError(e.message); }
   }
 
   const enCurso = trabajo && !["completado", "fallido"].includes(trabajo.estado);
+  const sinDatos = resumen.filas_para_entrenar < 200;
   return (
-    <Card titulo="Reentrenar el modelo">
+    <Card titulo={hayModelo ? "Reentrenar el modelo" : "2. Entrenar el primer modelo"}>
       <p className="muted">
-        Se entrena un modelo nuevo (Huber con búsqueda de hiperparámetros) y se compara con el activo en el mismo
-        conjunto de test. Solo se activa si cumple los requisitos y su error es igual o menor.
+        El entrenamiento usa solo filas con resultado real: las <b>{n(resumen.filas_cargadas)}</b> filas cargadas y
+        las <b>{n(resumen.predicciones_validadas)}</b> predicciones que una persona validó
+        (<Link to="/validacion">Validar resultados</Link>). Sin contar repetidas, son <b>{n(resumen.filas_para_entrenar)}</b> filas.
       </p>
-      <div className="form-fila">
-        <label>Dataset
-          <select value={datasetId} onChange={(e) => setDatasetId(e.target.value)}>
-            <option value="">El más reciente</option>
-            {datasets.map((d) => <option key={d.id} value={d.id}>#{d.id} · {d.nombre_archivo} ({n(d.filas_validas)} filas)</option>)}
-          </select>
-        </label>
-        <label className="check">
-          <input type="checkbox" checked={incluirReales} onChange={(e) => setIncluirReales(e.target.checked)} />
-          Incluir las predicciones con nota real registrada
-        </label>
-      </div>
-      <Boton icono="refrescar" cargando={enCurso} onClick={iniciar}>{enCurso ? "Entrenando…" : "Iniciar reentrenamiento"}</Boton>
+      <p className="muted">
+        {hayModelo
+          ? "El modelo nuevo se compara con el activo en el mismo conjunto de test y solo lo reemplaza si cumple los requisitos y su error es igual o menor."
+          : "El primer modelo se activa directamente para empezar a predecir."}
+      </p>
+      <Boton icono="refrescar" cargando={enCurso} disabled={sinDatos} onClick={iniciar}>
+        {enCurso ? "Entrenando…" : hayModelo ? "Reentrenar" : "Entrenar modelo"}
+      </Boton>
+      {sinDatos && <Aviso tono="alerta">Se necesitan al menos 200 filas con resultado real. Primero carga los datos.</Aviso>}
       {error && <Aviso tono="error">{error}</Aviso>}
       {trabajo && (
         <Aviso tono={trabajo.estado === "fallido" ? "error" : trabajo.estado === "completado" ? "ok" : "info"}
@@ -129,47 +139,81 @@ function Reentrenamiento({ datasets, onTerminado }) {
 
 export default function Datos() {
   const { esAdmin } = useAuth();
-  const [datasets, setDatasets] = useState(null);
+  const [resumen, setResumen] = useState(null);
+  const [cargas, setCargas] = useState(null);
   const [entrenamientos, setEntrenamientos] = useState(null);
+  const [versiones, setVersiones] = useState([]);
   const [error, setError] = useState(null);
 
   const cargar = useCallback(() => {
-    Promise.all([api.datasets(), api.entrenamientos()])
-      .then(([d, e]) => { setDatasets(d); setEntrenamientos(e); })
+    Promise.all([api.resumenDatos(), api.cargas(), api.entrenamientos(), api.versiones()])
+      .then(([r, c, e, v]) => { setResumen(r); setCargas(c); setEntrenamientos(e); setVersiones(v); })
       .catch((e) => setError(e.message));
   }, []);
   useEffect(() => { cargar(); }, [cargar]);
 
-  if (!datasets) return error ? <Aviso tono="error">{error}</Aviso> : <Cargando />;
+  if (!resumen) return error ? <Aviso tono="error">{error}</Aviso> : <Cargando />;
+  const hayModelo = versiones.some((v) => v.estado === "activo");
 
   return (
     <>
-      <Encabezado titulo="Datos y reentrenamiento"
-        subtitulo="Envía información actualizada y reentrena el modelo sin detener el servicio." />
+      <Encabezado titulo="Datos y entrenamiento"
+        subtitulo="Carga los datos en la base, entrena el modelo y reentrénalo cuando lleguen datos nuevos." />
+
+      <div className="grid-stats">
+        <Stat etiqueta="Filas en la base" valor={n(resumen.total_filas)} detalle={`${n(resumen.cargas)} cargas`} />
+        <Stat etiqueta="Filas cargadas (CSV)" valor={n(resumen.filas_cargadas)} />
+        <Stat etiqueta="Predicciones de la IA" valor={n(resumen.predicciones)}
+          detalle={`${n(resumen.predicciones_validadas)} validadas · ${n(resumen.predicciones_pendientes)} pendientes`} />
+        <Stat etiqueta="Filas para entrenar" valor={n(resumen.filas_para_entrenar)} detalle="cargadas + validadas" />
+      </div>
+
       {!esAdmin && (
-        <Aviso tono="info" titulo="Solo lectura">
-          Subir archivos y reentrenar requiere el rol de administrador.
-        </Aviso>
+        <Aviso tono="info" titulo="Solo lectura">Cargar datos y entrenar requiere el rol de administrador.</Aviso>
       )}
       {esAdmin && (
         <div className="grid-2">
-          <Subida onSubido={cargar} />
-          <Reentrenamiento datasets={datasets} onTerminado={cargar} />
+          <Subida primeraCarga={resumen.total_filas === 0} onSubido={cargar} />
+          <Entrenar resumen={resumen} hayModelo={hayModelo} onTerminado={cargar} />
         </div>
       )}
 
-      <Card titulo="Archivos de entrenamiento">
-        {datasets.length === 0 ? <Vacio>No hay archivos.</Vacio> : (
+      <Card titulo="Versiones del modelo" accion={<Link className="enlace" to="/modelo">Ver métricas completas</Link>}>
+        {versiones.length === 0 ? <Vacio>Todavía no se entrenó ningún modelo.</Vacio> : (
           <div className="tabla-scroll">
             <table className="tabla">
-              <thead><tr><th>#</th><th>Archivo</th><th>Origen</th><th className="num">Filas</th><th className="num">Válidas</th><th>Subido por</th><th>Fecha</th></tr></thead>
+              <thead><tr><th>Versión</th><th>Estado</th><th className="num">Filas train</th><th className="num">Filas test</th>
+                <th className="num">MAE</th><th className="num">RMSE</th><th className="num">R²</th><th className="num">Recall riesgo</th><th>Fecha</th></tr></thead>
               <tbody>
-                {datasets.map((d) => (
-                  <tr key={d.id}>
-                    <td className="muted">{d.id}</td><td className="fuerte">{d.nombre_archivo}</td>
-                    <td><Badge tono={d.origen === "inicial" ? "neutro" : "info"}>{d.origen}</Badge></td>
-                    <td className="num">{n(d.filas)}</td><td className="num">{n(d.filas_validas)}</td>
-                    <td>{d.subido_por || "sistema"}</td><td>{fecha(d.creado_en)}</td>
+                {versiones.map((v) => (
+                  <tr key={v.id}>
+                    <td className="fuerte">{v.version}</td>
+                    <td><Badge tono={ESTADO_MODELO[v.estado]}>{v.estado}</Badge></td>
+                    <td className="num">{n(v.filas_entrenamiento)}</td><td className="num">{n(v.filas_test)}</td>
+                    <td className="num">{n3(v.mae)}</td><td className="num">{n3(v.rmse)}</td>
+                    <td className="num">{n3(v.r2)}</td><td className="num">{n3(v.recall_riesgo)}</td>
+                    <td>{fecha(v.creado_en)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card titulo="Historial de cargas">
+        {cargas.length === 0 ? <Vacio>Todavía no se cargaron datos. La base está vacía.</Vacio> : (
+          <div className="tabla-scroll">
+            <table className="tabla">
+              <thead><tr><th>#</th><th>Archivo</th><th className="num">Enviadas</th><th className="num">Cargadas</th>
+                <th className="num">Duplicadas</th><th className="num">Inválidas</th><th>Cargado por</th><th>Fecha</th></tr></thead>
+              <tbody>
+                {cargas.map((c) => (
+                  <tr key={c.id}>
+                    <td className="muted">{c.id}</td><td className="fuerte">{c.nombre_archivo}</td>
+                    <td className="num">{n(c.filas_enviadas)}</td><td className="num">{n(c.filas_cargadas)}</td>
+                    <td className="num">{n(c.filas_duplicadas)}</td><td className="num">{n(c.filas_invalidas)}</td>
+                    <td>{c.cargado_por}</td><td>{fecha(c.creado_en)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -179,25 +223,28 @@ export default function Datos() {
       </Card>
 
       <Card titulo="Historial de entrenamientos">
-        <div className="tabla-scroll">
-          <table className="tabla">
-            <thead><tr><th>#</th><th>Estado</th><th>Dataset</th><th>Notas reales</th><th>Resultado</th><th>Solicitado por</th><th>Inicio</th><th>Fin</th></tr></thead>
-            <tbody>
-              {entrenamientos.map((e) => (
-                <tr key={e.id}>
-                  <td className="muted">{e.id}</td>
-                  <td><Badge tono={TONO[e.estado]}>{TEXTO[e.estado]}</Badge></td>
-                  <td>#{e.dataset_id}</td>
-                  <td>{e.incluir_notas_reales ? "Sí" : "No"}</td>
-                  <td className="ancho">{e.mensaje || "—"}</td>
-                  <td>{e.solicitado_por || "sistema"}</td>
-                  <td>{fecha(e.iniciado_en)}</td>
-                  <td>{fecha(e.finalizado_en)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {entrenamientos.length === 0 ? <Vacio>Sin entrenamientos.</Vacio> : (
+          <div className="tabla-scroll">
+            <table className="tabla">
+              <thead><tr><th>#</th><th>Estado</th><th className="num">Filas cargadas</th><th className="num">Validadas</th>
+                <th>Resultado</th><th>Solicitado por</th><th>Inicio</th><th>Fin</th></tr></thead>
+              <tbody>
+                {entrenamientos.map((e) => (
+                  <tr key={e.id}>
+                    <td className="muted">{e.id}</td>
+                    <td><Badge tono={TONO[e.estado]}>{TEXTO[e.estado]}</Badge></td>
+                    <td className="num">{n(e.filas_cargadas)}</td>
+                    <td className="num">{n(e.filas_validadas)}</td>
+                    <td className="ancho">{e.mensaje || "—"}</td>
+                    <td>{e.solicitado_por}</td>
+                    <td>{fecha(e.iniciado_en)}</td>
+                    <td>{fecha(e.finalizado_en)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
     </>
   );

@@ -62,11 +62,25 @@ export const api = {
   login: (usuario, password) => solicitar("/api/auth/login", { method: "POST", form: { username: usuario, password } }),
   yo: () => solicitar("/api/auth/yo"),
 
-  // predicciones
+  // carga de datos (CSV -> base de datos, validando fila por fila)
+  cargas: () => solicitar("/api/cargas"),
+  resumenDatos: () => solicitar("/api/cargas/resumen"),
+  cargarCsv: (archivo) => {
+    const fd = new FormData();
+    fd.append("archivo", archivo);
+    return solicitar("/api/cargas", { method: "POST", body: fd });
+  },
+  plantilla: async () => {
+    const res = await solicitar("/api/cargas/plantilla", { raw: true });
+    return res.blob();
+  },
+
+  // predicciones e historial
   predecir: (datos) => solicitar("/api/predicciones", { method: "POST", json: datos }),
   historial: (filtros = {}) => solicitar(`/api/predicciones${qs(filtros)}`),
   detalle: (id) => solicitar(`/api/predicciones/${id}`),
-  registrarNotaReal: (id, nota) => solicitar(`/api/predicciones/${id}/nota-real`, { method: "PUT", json: { nota_real: nota } }),
+  validarResultado: (id, nota) =>
+    solicitar(`/api/predicciones/${id}/resultado-real`, { method: "PUT", json: { resultado_real: nota } }),
 
   // modelo
   metricas: () => solicitar("/api/modelo/metricas"),
@@ -74,19 +88,7 @@ export const api = {
   activarVersion: (id) => solicitar(`/api/modelo/versiones/${id}/activar`, { method: "POST" }),
   contrato: () => solicitar("/api/modelo/contrato"),
   monitoreo: () => solicitar("/api/modelo/monitoreo"),
-  reentrenar: (datos) => solicitar("/api/modelo/reentrenar", { method: "POST", json: datos }),
+  entrenar: () => solicitar("/api/modelo/reentrenar", { method: "POST" }),
   entrenamientos: () => solicitar("/api/modelo/entrenamientos"),
   entrenamiento: (id) => solicitar(`/api/modelo/entrenamientos/${id}`),
-
-  // datos de entrenamiento
-  datasets: () => solicitar("/api/datasets"),
-  subirDataset: (archivo) => {
-    const fd = new FormData();
-    fd.append("archivo", archivo);
-    return solicitar("/api/datasets", { method: "POST", body: fd });
-  },
-  plantilla: async () => {
-    const res = await solicitar("/api/datasets/plantilla", { raw: true });
-    return res.blob();
-  },
 };

@@ -13,12 +13,11 @@ def _ruta(nombre: str, defecto: str) -> Path:
     return valor if valor.is_absolute() else BASE_DIR / valor
 
 
+# Solo se guarda el archivo de la base de datos: los registros, las predicciones
+# y los modelos entrenados viven dentro de ella (no se trabaja con archivos sueltos)
 STORAGE_DIR = _ruta("STORAGE_DIR", "storage")
 DATABASE_PATH = _ruta("DATABASE_PATH", str(STORAGE_DIR / "edupredict.db"))
-MODELOS_DIR = STORAGE_DIR / "modelos"
-DATASETS_DIR = STORAGE_DIR / "datasets"
 SCHEMA_PATH = BASE_DIR / "db" / "schema.sql"
-DATASET_INICIAL = _ruta("DATASET_INICIAL", "data/StudentPerformanceFactors.csv")
 
 JWT_SECRET = os.getenv("JWT_SECRET", "cambia-esta-clave-en-produccion-por-una-larga")
 JWT_ALGORITMO = "HS256"
@@ -35,5 +34,5 @@ DOCENTE_PASSWORD = os.getenv("DOCENTE_PASSWORD", "docente123")
 MAX_UPLOAD_MB = float(os.getenv("MAX_UPLOAD_MB", "10"))
 SEED = 42
 
-for carpeta in (STORAGE_DIR, MODELOS_DIR, DATASETS_DIR):
-    carpeta.mkdir(parents=True, exist_ok=True)
+STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)

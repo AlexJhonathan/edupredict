@@ -8,11 +8,14 @@ Es un proyecto independiente del backend: solo necesita la URL de la API.
 | Pantalla | Endpoints que usa |
 |---|---|
 | Inicio de sesión | `POST /api/auth/login` |
-| Panel | `GET /api/salud`, `GET /api/modelo/metricas`, `GET /api/predicciones`, `GET /api/modelo/monitoreo` |
+| Panel | `GET /api/salud`, `GET /api/cargas/resumen`, `GET /api/modelo/metricas`, `GET /api/predicciones`, `GET /api/modelo/monitoreo` |
+| Datos y entrenamiento | `POST /api/cargas`, `GET /api/cargas`, `GET /api/cargas/resumen`, `GET /api/cargas/plantilla`, `POST /api/modelo/reentrenar`, `GET /api/modelo/entrenamientos`, `GET /api/modelo/entrenamientos/{id}`, `GET /api/modelo/versiones` |
 | Nueva predicción | `GET /api/modelo/contrato`, `POST /api/predicciones` |
-| Historial | `GET /api/predicciones`, `GET /api/predicciones/{id}`, `PUT /api/predicciones/{id}/nota-real` |
+| Validar resultados | `GET /api/predicciones?origen=prediccion&validado=false`, `PUT /api/predicciones/{id}/resultado-real` |
+| Historial | `GET /api/predicciones` (filtro por origen: cargadas o predicciones), `GET /api/predicciones/{id}` |
 | Modelo y métricas | `GET /api/modelo/metricas`, `GET /api/modelo/versiones`, `POST /api/modelo/versiones/{id}/activar`, `GET /api/modelo/monitoreo` |
-| Datos y reentrenamiento | `POST /api/datasets`, `GET /api/datasets`, `GET /api/datasets/plantilla`, `POST /api/modelo/reentrenar`, `GET /api/modelo/entrenamientos`, `GET /api/modelo/entrenamientos/{id}` |
+
+Con la base vacía, el Panel, la predicción y las métricas muestran un aviso que lleva a *Datos y entrenamiento*.
 
 Todas las llamadas están en [`src/api.js`](src/api.js).
 
@@ -38,6 +41,6 @@ src/
 ├── App.jsx             # rutas
 ├── components/         # menú lateral, tarjetas, botones, modal, íconos
 ├── lib/                # etiquetas en español de las variables y formatos
-├── pages/              # Login, Panel, Prediccion, Historial, Modelo, Datos
+├── pages/              # Login, Panel, Datos, Prediccion, Validacion, Historial, Modelo
 └── styles.css
 ```

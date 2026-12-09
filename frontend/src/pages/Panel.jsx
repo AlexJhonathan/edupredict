@@ -12,13 +12,41 @@ export default function Panel() {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    Promise.all([api.metricas(), api.historial({ tamano: 200 }), api.monitoreo()])
-      .then(([metricas, historial, monitoreo]) => setDatos({ metricas, historial, monitoreo }))
+    api.resumenDatos().then((resumen) =>
+      api.salud().then((salud) => {
+        if (!salud.modelo_activo) return setDatos({ resumen, metricas: null });
+        return Promise.all([api.metricas(), api.historial({ origen: "prediccion", tamano: 200 }), api.monitoreo()])
+          .then(([metricas, historial, monitoreo]) => setDatos({ resumen, metricas, historial, monitoreo }));
+      }))
       .catch((e) => setError(e.message));
   }, []);
 
   if (error) return <Aviso tono="error" titulo="No se pudo cargar el panel">{error}</Aviso>;
   if (!datos) return <Cargando />;
+
+  // base vacía o sin modelo: el panel guía el flujo cargar -> entrenar -> predecir
+  if (!datos.metricas) {
+    const r = datos.resumen;
+    return (
+      <>
+        <Encabezado titulo="Panel" subtitulo="Todavía no hay un modelo entrenado" />
+        <div className="grid-stats">
+          <Stat etiqueta="Filas en la base" valor={n(r.total_filas)} />
+          <Stat etiqueta="Cargas realizadas" valor={n(r.cargas)} />
+          <Stat etiqueta="Filas para entrenar" valor={n(r.filas_para_entrenar)} detalle="mínimo 200" />
+          <Stat etiqueta="Modelo activo" valor="—" tono="riesgo" />
+        </div>
+        <Card titulo="Cómo empezar">
+          <ol>
+            <li>Carga el CSV inicial en <Link to="/datos">Datos y entrenamiento</Link>: cada fila se valida y se guarda en la base.</li>
+            <li>Entrena el primer modelo con las filas cargadas.</li>
+            <li>Haz predicciones y, cuando conozcas la nota real, regístrala en <Link to="/validacion">Validar resultados</Link>.</li>
+            <li>Carga datos nuevos y reentrena: el modelo solo cambia si mejora.</li>
+          </ol>
+        </Card>
+      </>
+    );
+  }
 
   const { metricas, historial, monitoreo } = datos;
   const prod = metricas.produccion;
@@ -26,7 +54,7 @@ export default function Panel() {
   const distribucion = RANGOS.map(([a, b]) => ({
     rango: a === 0 ? "<60" : b === 101 ? "75+" : `${a}–${b}`,
     desde: a,
-    cantidad: historial.items.filter((i) => i.nota_estimada >= a && i.nota_estimada < b).length,
+    cantidad: historial.items.filter((i) => i.resultado_ia >= a && i.resultado_ia < b).length,
   }));
 
   return (
@@ -39,7 +67,7 @@ export default function Panel() {
         <Stat etiqueta="Modelo activo" valor={metricas.modelo.version}
           detalle={cumple ? "Cumple los requisitos" : "Revisar requisitos"} tono={cumple ? "ok" : "riesgo"} />
         <Stat etiqueta="Error promedio (MAE)" valor={`${n3(metricas.modelo.mae)} pts`} detalle="En el conjunto de test" />
-        <Stat etiqueta="Predicciones" valor={n(prod.predicciones)} detalle={`${n(prod.con_nota_real)} con nota real`} />
+        <Stat etiqueta="Predicciones" valor={n(prod.predicciones)} detalle={`${n(prod.validadas)} validadas`} />
         <Stat etiqueta="Estudiantes en riesgo" valor={p(prod.porcentaje_riesgo)}
           detalle={`${n(prod.en_riesgo)} con nota estimada < 65`} tono="riesgo" />
       </div>
@@ -78,7 +106,7 @@ export default function Panel() {
                   <tr key={i.id}>
                     <td>{fecha(i.creado_en)}</td>
                     <td>{i.codigo_estudiante || "—"}</td>
-                    <td className="num">{n(i.nota_estimada)}</td>
+                    <td className="num">{n(i.resultado_ia)}</td>
                     <td><BadgeRiesgo riesgo={i.riesgo} /></td>
                   </tr>
                 ))}

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 import { Aviso, BadgeRiesgo, Boton, Card, Cargando, Encabezado, Segmentado } from "../components/ui";
 import { n } from "../lib/format";
@@ -6,7 +7,8 @@ import { GRUPOS, VARIABLES, etiqueta, valoresPorDefecto } from "../lib/variables
 
 function CampoNumerico({ nombre, campo, valor, onChange }) {
   const v = VARIABLES[nombre];
-  const fuera = valor < campo.min_entrenamiento || valor > campo.max_entrenamiento;
+  const conRango = campo.min_entrenamiento != null;
+  const fuera = conRango && (valor < campo.min_entrenamiento || valor > campo.max_entrenamiento);
   return (
     <div className="campo">
       <div className="campo-cabecera">
@@ -20,7 +22,8 @@ function CampoNumerico({ nombre, campo, valor, onChange }) {
       <input type="range" min={campo.minimo} max={campo.maximo} value={valor === "" ? campo.minimo : valor}
         onChange={(e) => onChange(Number(e.target.value))} aria-label={v.etiqueta} />
       <small className={fuera ? "texto-alerta" : "muted"}>
-        Rango del entrenamiento: {campo.min_entrenamiento}–{campo.max_entrenamiento}
+        {conRango ? `Rango del entrenamiento: ${campo.min_entrenamiento}–${campo.max_entrenamiento}`
+          : `Rango permitido: ${campo.minimo}–${campo.maximo}`}
       </small>
     </div>
   );
@@ -53,11 +56,11 @@ function Resultado({ r }) {
   return (
     <Card className={`resultado ${r.riesgo ? "resultado-riesgo" : "resultado-ok"}`}>
       <div className="resultado-cabecera">
-        <span className="muted">Nota estimada</span>
+        <span className="muted">Resultado IA (nota estimada)</span>
         <BadgeRiesgo riesgo={r.riesgo} />
       </div>
-      <div className="resultado-nota">{n(r.nota_estimada)}<small>/100</small></div>
-      <Escala nota={r.nota_estimada} />
+      <div className="resultado-nota">{n(r.resultado_ia)}<small>/100</small></div>
+      <Escala nota={r.resultado_ia} />
       <p className="resultado-mensaje">
         {r.riesgo
           ? "Se recomienda ofrecer tutoría antes del examen."
@@ -83,6 +86,10 @@ function Resultado({ r }) {
         </div>
       </div>
       <p className="nota-grafico">Puntos frente a un estudiante promedio. Modelo {r.modelo_version}, predicción #{r.id}.</p>
+      <p className="nota-grafico">
+        Se guardó como una nueva fila con el resultado IA. Cuando conozcas la nota real, regístrala en
+        <Link to="/validacion"> Validar resultados</Link> para que el próximo reentrenamiento la use.
+      </p>
       {r.advertencias.map((a) => <Aviso key={a} tono="alerta">{a}</Aviso>)}
     </Card>
   );
@@ -116,6 +123,17 @@ export default function Prediccion() {
   }
 
   if (!contrato) return error ? <Aviso tono="error">{error}</Aviso> : <Cargando />;
+  if (!contrato.hay_modelo) {
+    return (
+      <>
+        <Encabezado titulo="Nueva predicción" />
+        <Aviso tono="alerta">
+          Todavía no hay un modelo entrenado. Primero carga los datos iniciales y entrena el modelo en{" "}
+          <Link to="/datos">Datos y entrenamiento</Link>.
+        </Aviso>
+      </>
+    );
+  }
 
   return (
     <>

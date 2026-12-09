@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-# base de datos y modelos de prueba en una carpeta temporal
+# base de datos de prueba en una carpeta temporal (empieza vacía)
 _TMP = tempfile.mkdtemp(prefix="edupredict_test_")
 os.environ["STORAGE_DIR"] = _TMP
 os.environ["CORS_ORIGINS"] = "http://localhost:5173"
@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.main import app  # noqa: E402
 
-DATASET = Path(__file__).resolve().parent.parent / "data" / "StudentPerformanceFactors.csv"
+CARGAS = Path(__file__).resolve().parents[2] / "ciencia-datos" / "data" / "cargas"
 
 
 @pytest.fixture(scope="session")

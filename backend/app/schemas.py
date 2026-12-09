@@ -46,7 +46,7 @@ class Factor(BaseModel):
 
 class PrediccionRespuesta(BaseModel):
     id: int
-    nota_estimada: float = Field(..., description="Nota estimada del examen (0-100)")
+    resultado_ia: float = Field(..., description="Nota estimada por la IA (0-100)")
     riesgo: bool = Field(..., description="True si la nota estimada es menor a 65")
     umbral_riesgo: float
     modelo_version: str
@@ -56,27 +56,32 @@ class PrediccionRespuesta(BaseModel):
     creado_en: str
 
 
-class PrediccionHistorial(BaseModel):
+class Registro(BaseModel):
+    """Una fila de la tabla predicciones: cargada desde un CSV o generada por la IA."""
     id: int
+    origen: Literal["carga", "prediccion"]
+    carga_id: Optional[int]
     creado_en: str
     codigo_estudiante: Optional[str]
     entrada: dict
-    nota_estimada: float
-    riesgo: bool
-    nota_real: Optional[float]
-    modelo_version: str
+    resultado_ia: Optional[float] = Field(None, description="Lo que predijo la IA (vacío en filas cargadas)")
+    riesgo: Optional[bool]
+    resultado_real: Optional[float] = Field(None, description="Nota real: del CSV o ingresada por un humano")
+    validado_por: Optional[str]
+    validado_en: Optional[str]
+    modelo_version: Optional[str]
     usuario: str
 
 
-class PaginaHistorial(BaseModel):
+class PaginaRegistros(BaseModel):
     total: int
     pagina: int
     tamano: int
-    items: list[PrediccionHistorial]
+    items: list[Registro]
 
 
-class NotaReal(BaseModel):
-    nota_real: float = Field(..., ge=0, le=100, description="Nota que el estudiante obtuvo en el examen")
+class ResultadoReal(BaseModel):
+    resultado_real: float = Field(..., ge=0, le=100, description="Nota que el estudiante obtuvo en el examen")
 
 
 class Requisito(BaseModel):
@@ -93,7 +98,6 @@ class ModeloInfo(BaseModel):
     hiperparametros: dict
     estado: str
     cumple_requisitos: bool
-    dataset_id: int
     filas_entrenamiento: int
     filas_test: int
     mae: float
@@ -111,16 +115,11 @@ class MetricasRespuesta(BaseModel):
     produccion: dict
 
 
-class ReentrenarSolicitud(BaseModel):
-    dataset_id: Optional[int] = Field(None, description="Dataset a usar. Si se omite, se usa el último subido")
-    incluir_notas_reales: bool = Field(True, description="Agregar las predicciones que ya tienen nota real")
-
-
 class Entrenamiento(BaseModel):
     id: int
     estado: str
-    dataset_id: int
-    incluir_notas_reales: bool
+    filas_cargadas: int
+    filas_validadas: int
     modelo_id: Optional[int]
     modelo_version: Optional[str]
     mensaje: Optional[str]
@@ -129,19 +128,27 @@ class Entrenamiento(BaseModel):
     finalizado_en: Optional[str]
 
 
-class Dataset(BaseModel):
+class Carga(BaseModel):
     id: int
     nombre_archivo: str
-    filas: int
-    filas_validas: int
-    origen: str
-    subido_por: Optional[str] = None
+    filas_enviadas: int
+    filas_cargadas: int
+    filas_duplicadas: int
+    filas_invalidas: int
+    detalle_invalidas: list[dict]
+    cargado_por: Optional[str] = None
     creado_en: str
+    mensaje: Optional[str] = None
 
 
-class DatasetSubido(BaseModel):
-    dataset: Dataset
-    validacion: dict
+class ResumenDatos(BaseModel):
+    total_filas: int
+    filas_cargadas: int
+    predicciones: int
+    predicciones_validadas: int
+    predicciones_pendientes: int
+    filas_para_entrenar: int
+    cargas: int
 
 
 class Usuario(BaseModel):

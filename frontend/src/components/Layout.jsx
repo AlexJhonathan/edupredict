@@ -1,24 +1,31 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import Icon from "./Icon";
 
 const MENU = [
   { a: "/", texto: "Panel", icono: "panel" },
+  { a: "/datos", texto: "Datos y entrenamiento", icono: "datos" },
   { a: "/prediccion", texto: "Nueva predicción", icono: "prediccion" },
+  { a: "/validacion", texto: "Validar resultados", icono: "check" },
   { a: "/historial", texto: "Historial", icono: "historial" },
   { a: "/modelo", texto: "Modelo y métricas", icono: "modelo" },
-  { a: "/datos", texto: "Datos y reentrenamiento", icono: "datos" },
 ];
 
 export default function Layout() {
   const { usuario, cerrarSesion } = useAuth();
   const [salud, setSalud] = useState(null);
 
+  const { pathname } = useLocation();
+
+  // se vuelve a consultar al cambiar de pantalla, así el estado del modelo se actualiza tras entrenar
   useEffect(() => {
-    api.salud().then(setSalud).catch(() => setSalud({ estado: "sin conexión" }));
-  }, []);
+    const consultar = () => api.salud().then(setSalud).catch(() => setSalud({ estado: "sin conexión" }));
+    consultar();
+    const t = setInterval(consultar, 5000);
+    return () => clearInterval(t);
+  }, [pathname]);
 
   return (
     <div className="app">
@@ -40,7 +47,8 @@ export default function Layout() {
         <div className="sidebar-pie">
           <div className={`estado-servicio ${salud?.estado === "ok" ? "ok" : "mal"}`}>
             <span className="punto" />
-            {salud?.estado === "ok" ? `Servicio activo · modelo ${salud.modelo_activo}` : "Servicio sin conexión"}
+            {salud?.estado !== "ok" ? "Servicio sin conexión"
+              : salud.modelo_activo ? `Servicio activo · modelo ${salud.modelo_activo}` : "Servicio activo · sin modelo"}
           </div>
         </div>
       </aside>
