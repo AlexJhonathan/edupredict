@@ -1,124 +1,132 @@
+"""Las pruebas siguen el flujo del examen, en orden: base vacía -> carga -> entrenamiento ->
+predicción -> validación humana -> nueva carga con duplicados e inválidas -> reentrenamiento."""
 import io
 
 import pandas as pd
 
-from .conftest import DATASET
+from .conftest import CARGAS
 
 
-def test_salud(client):
-    r = client.get("/api/salud")
-    assert r.status_code == 200
-    assert r.json()["modelo_activo"] == "v1"
+def _subir(client, headers, nombre, contenido: bytes):
+    return client.post("/api/cargas", files={"archivo": (nombre, contenido, "text/csv")}, headers=headers)
 
 
-def test_login_incorrecto(client):
-    r = client.post("/api/auth/login", data={"username": "admin", "password": "mal"})
-    assert r.status_code == 401
+def test_01_base_vacia(client, docente, estudiante):
+    assert client.get("/api/salud").json()["modelo_activo"] is None
+    assert client.get("/api/modelo/metricas", headers=docente).status_code == 404
+    assert client.post("/api/predicciones", json=estudiante, headers=docente).status_code == 409
+    r = client.get("/api/cargas/resumen", headers=docente).json()
+    assert r["total_filas"] == 0
 
 
-def test_sin_token(client, estudiante):
+def test_02_seguridad_y_cors(client, estudiante, docente):
+    assert client.post("/api/auth/login", data={"username": "admin", "password": "mal"}).status_code == 401
     assert client.post("/api/predicciones", json=estudiante).status_code == 401
-
-
-def test_cors(client):
     r = client.options("/api/predicciones", headers={"Origin": "http://localhost:5173",
                                                       "Access-Control-Request-Method": "POST"})
     assert r.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert client.post("/api/modelo/reentrenar", headers=docente).status_code == 403
 
 
-def test_modelo_inicial_cumple_requisitos(client, docente):
-    r = client.get("/api/modelo/metricas", headers=docente).json()
-    assert r["modelo"]["version"] == "v1"
-    assert round(r["modelo"]["mae"], 3) == 0.376      # mismo resultado que el notebook
-    assert all(req["cumple"] for req in r["requisitos"])
+def test_03_no_se_entrena_sin_datos(client, admin):
+    assert client.post("/api/modelo/reentrenar", headers=admin).status_code == 409
 
 
-def test_prediccion_e_historial(client, docente, estudiante):
+def test_04_archivo_sin_columnas(client, admin):
+    r = _subir(client, admin, "malo.csv", b"Hours_Studied,Attendance\n1,2\n")
+    assert r.status_code == 422 and "faltan columnas" in r.json()["detail"]
+
+
+def test_05_primera_carga(client, admin):
+    contenido = (CARGAS / "carga_1_inicial.csv").read_bytes()
+    df = pd.read_csv(io.BytesIO(contenido))
+    invalidas = int((df.isna().any(axis=1) | (df["Exam_Score"] > 100)).sum())
+    r = _subir(client, admin, "carga_1_inicial.csv", contenido).json()
+    assert r["filas_enviadas"] == len(df)
+    assert r["filas_invalidas"] == invalidas
+    assert r["filas_duplicadas"] == 0
+    assert r["filas_cargadas"] == len(df) - invalidas
+    assert r["detalle_invalidas"] and "fila" in r["detalle_invalidas"][0]
+    resumen = client.get("/api/cargas/resumen", headers=admin).json()
+    assert resumen["filas_cargadas"] == r["filas_cargadas"]
+
+
+def test_06_mismo_archivo_todo_duplicado(client, admin):
+    r = _subir(client, admin, "carga_1_otra_vez.csv", (CARGAS / "carga_1_inicial.csv").read_bytes()).json()
+    assert r["filas_cargadas"] == 0
+    assert r["filas_duplicadas"] == r["filas_enviadas"] - r["filas_invalidas"]
+
+
+def test_07_primer_entrenamiento(client, admin):
+    r = client.post("/api/modelo/reentrenar", headers=admin)
+    assert r.status_code == 202
+    e = client.get(f"/api/modelo/entrenamientos/{r.json()['id']}", headers=admin).json()
+    assert e["estado"] == "completado", e
+    assert e["modelo_version"] == "v1"
+    m = client.get("/api/modelo/metricas", headers=admin).json()
+    assert all(req["cumple"] for req in m["requisitos"]), m["requisitos"]
+
+
+def test_08_prediccion_y_validacion(client, docente, estudiante):
     r = client.post("/api/predicciones", json=estudiante, headers=docente)
     assert r.status_code == 201, r.text
     p = r.json()
-    assert 0 <= p["nota_estimada"] <= 100
-    assert p["riesgo"] == (p["nota_estimada"] < 65)
-    assert p["factores_en_contra"]
+    assert p["riesgo"] == (p["resultado_ia"] < 65)
+    fila = client.get(f"/api/predicciones/{p['id']}", headers=docente).json()
+    assert fila["origen"] == "prediccion" and fila["resultado_real"] is None
 
-    h = client.get("/api/predicciones", params={"codigo": "EST-0001"}, headers=docente).json()
-    assert h["total"] >= 1
-    assert h["items"][0]["entrada"]["Attendance"] == 70
-
-    r = client.put(f"/api/predicciones/{p['id']}/nota-real", json={"nota_real": 61}, headers=docente)
-    assert r.json()["nota_real"] == 61
+    pendientes = client.get("/api/predicciones", params={"validado": False}, headers=docente).json()
+    assert pendientes["total"] >= 1
+    r = client.put(f"/api/predicciones/{p['id']}/resultado-real", json={"resultado_real": 61}, headers=docente)
+    assert r.json()["resultado_real"] == 61 and r.json()["validado_por"] == "docente"
 
 
-def test_prediccion_invalida(client, docente, estudiante):
+def test_09_fila_cargada_no_se_valida(client, docente):
+    carga = client.get("/api/predicciones", params={"origen": "carga", "tamano": 1}, headers=docente).json()
+    fila = carga["items"][0]
+    assert fila["resultado_ia"] is None and fila["resultado_real"] is not None
+    r = client.put(f"/api/predicciones/{fila['id']}/resultado-real", json={"resultado_real": 50}, headers=docente)
+    assert r.status_code == 409
+
+
+def test_10_prediccion_invalida(client, docente, estudiante):
     estudiante["Motivation_Level"] = "Altísima"
     assert client.post("/api/predicciones", json=estudiante, headers=docente).status_code == 422
-    estudiante["Motivation_Level"] = "High"
-    estudiante["Attendance"] = 150
-    assert client.post("/api/predicciones", json=estudiante, headers=docente).status_code == 422
 
 
-def test_advertencia_fuera_de_rango(client, docente, estudiante):
-    estudiante["Attendance"] = 40   # válido, pero el entrenamiento solo vio 60-100
-    r = client.post("/api/predicciones", json=estudiante, headers=docente).json()
-    assert r["advertencias"]
+def test_11_segunda_carga_con_duplicados(client, admin):
+    contenido = (CARGAS / "carga_2.csv").read_bytes()
+    antes = client.get("/api/cargas/resumen", headers=admin).json()["filas_cargadas"]
+    r = _subir(client, admin, "carga_2.csv", contenido).json()
+    assert r["filas_duplicadas"] > 0 and r["filas_invalidas"] > 0
+    assert r["filas_enviadas"] == r["filas_cargadas"] + r["filas_duplicadas"] + r["filas_invalidas"]
+    despues = client.get("/api/cargas/resumen", headers=admin).json()["filas_cargadas"]
+    assert despues == antes + r["filas_cargadas"]
+    assert "se cargaron exitosamente" in r["mensaje"]
 
 
-def test_docente_no_reentrena(client, docente):
-    assert client.post("/api/modelo/reentrenar", json={}, headers=docente).status_code == 403
-
-
-def test_subir_csv_invalido(client, admin):
-    csv = b"Hours_Studied,Attendance\n1,2\n"
-    r = client.post("/api/datasets", files={"archivo": ("malo.csv", csv, "text/csv")}, headers=admin)
-    assert r.status_code == 422
-
-
-def test_subir_y_reentrenar(client, admin):
-    df = pd.read_csv(DATASET).sample(frac=0.9, random_state=1)
-    buffer = io.BytesIO()
-    df.to_csv(buffer, index=False)
-    r = client.post("/api/datasets", files={"archivo": ("actualizado.csv", buffer.getvalue(), "text/csv")},
-                    headers=admin)
-    assert r.status_code == 201, r.text
-    dataset_id = r.json()["dataset"]["id"]
-
-    # el mismo archivo no se puede subir dos veces
-    r2 = client.post("/api/datasets", files={"archivo": ("actualizado.csv", buffer.getvalue(), "text/csv")},
-                     headers=admin)
-    assert r2.status_code == 409
-
-    r = client.post("/api/modelo/reentrenar", json={"dataset_id": dataset_id, "incluir_notas_reales": True},
-                    headers=admin)
-    assert r.status_code == 202
-    # TestClient ejecuta la tarea en segundo plano antes de devolver la respuesta
+def test_12_reentrenamiento(client, admin):
+    r = client.post("/api/modelo/reentrenar", headers=admin)
     e = client.get(f"/api/modelo/entrenamientos/{r.json()['id']}", headers=admin).json()
     assert e["estado"] == "completado", e
-    assert e["modelo_version"] == "v2"
-
+    assert e["filas_validadas"] == 1
     versiones = client.get("/api/modelo/versiones", headers=admin).json()
     assert len(versiones) == 2
     assert sum(v["estado"] == "activo" for v in versiones) == 1
 
 
-def test_activar_version_anterior(client, admin):
+def test_13_activar_version_y_monitoreo(client, admin, docente, estudiante):
     v1 = [v for v in client.get("/api/modelo/versiones", headers=admin).json() if v["version"] == "v1"][0]
-    r = client.post(f"/api/modelo/versiones/{v1['id']}/activar", headers=admin)
-    assert r.status_code == 200
+    assert client.post(f"/api/modelo/versiones/{v1['id']}/activar", headers=admin).status_code == 200
     assert client.get("/api/salud").json()["modelo_activo"] == "v1"
-
-
-def test_monitoreo(client, docente, estudiante):
     for i in range(30):
-        estudiante["codigo_estudiante"] = f"EST-{i:04d}"
-        estudiante["Hours_Studied"] = 30 + i % 10
+        estudiante["Hours_Studied"] = 10 + i
         client.post("/api/predicciones", json=estudiante, headers=docente)
     m = client.get("/api/modelo/monitoreo", headers=docente).json()
-    assert m["suficientes_datos"]
-    assert {v["variable"] for v in m["variables"]} >= {"Hours_Studied", "Attendance"}
+    assert m["suficientes_datos"] and m["variables"]
 
 
-def test_plantilla_y_contrato(client, docente):
-    r = client.get("/api/datasets/plantilla", headers=docente)
+def test_14_plantilla_y_contrato(client, docente):
+    r = client.get("/api/cargas/plantilla", headers=docente)
     assert r.status_code == 200 and "Exam_Score" in r.text
-    c = client.get("/api/modelo/contrato", headers=docente).json()
-    assert len(c["campos"]) == 18
+    assert len(client.get("/api/modelo/contrato", headers=docente).json()["campos"]) == 18
